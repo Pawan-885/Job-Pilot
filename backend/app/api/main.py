@@ -2,21 +2,70 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, search
+from app.agent.llm import get_llm
+from app.agent.runner import ChatService, set_chat_service
+from app.api.routes import auth, chat, health, jobs, me, search
 from app.core.config import get_settings
-from app.core.logging import configure_logging
-from app.db.session import dispose_engine
+from app.core.logging import configure_logging, get_logger
+from app.core.tracing import flush as flush_traces
+from app.db.session import dispose_engine, get_sessionmaker, libpq_url
+
+log = get_logger(__name__)
+
+
+async def make_checkpointer(stack: AsyncExitStack) -> Any:
+    """Postgres checkpointer (LangGraph state survives restarts); in-memory for tests."""
+    settings = get_settings()
+    if settings.env == "test":
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return InMemorySaver()
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import AsyncConnectionPool
+
+    pool = AsyncConnectionPool(
+        conninfo=libpq_url(settings.database_url),
+        max_size=5,
+        open=False,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
+    await pool.open()
+    stack.push_async_callback(pool.close)
+    saver = AsyncPostgresSaver(pool)  # type: ignore[arg-type]
+    await saver.setup()
+    return saver
+
+
+def _warm_models() -> None:
+    """Load embedder + reranker once at boot so the first user doesn't pay ~10 s."""
+    from app.search.embeddings import embed_query, rerank_scores
+
+    embed_query("warm up")
+    if get_settings().reranker_enabled:
+        rerank_scores("warm up", ["warm up"])
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    yield
+    async with AsyncExitStack() as stack:
+        if get_settings().env != "test":
+            warm = asyncio.create_task(asyncio.to_thread(_warm_models))
+            stack.callback(warm.cancel)
+        checkpointer = await make_checkpointer(stack)
+        set_chat_service(ChatService(get_sessionmaker(), get_llm(), checkpointer))
+        log.info("app.started", llm_configured=get_settings().llm_available)
+        yield
+        set_chat_service(None)
+        flush_traces()
     await dispose_engine()
 
 
@@ -31,8 +80,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(health.router)
-    app.include_router(search.router)
+    for r in (health, search, auth, chat, me, jobs):
+        app.include_router(r.router)
     return app
 
 

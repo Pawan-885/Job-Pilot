@@ -67,3 +67,8 @@ async def dispose_engine() -> None:
     if _engine is not None:
         await _engine.dispose()
     _engine, _sessionmaker = None, None
+
+
+def libpq_url(sqlalchemy_url: str) -> str:
+    """postgresql+asyncpg://… → postgresql://… (libpq form, keeps ?sslmode=)."""
+    return sqlalchemy_url.replace("+asyncpg", "").replace("+psycopg", "")

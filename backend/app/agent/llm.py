@@ -15,12 +15,13 @@ import asyncio
 import json
 import random
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.tracing import observe
 
 log = get_logger(__name__)
 
@@ -202,6 +203,29 @@ class LiteLLMGateway:
             kwargs["tool_choice"] = "auto"
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        with observe(
+            f"llm.{name}",
+            as_type="generation",
+            model=model,
+            input=list(messages),
+            model_parameters={"temperature": self.temperature},
+        ) as gen:
+            out = await self._invoke(litellm, kwargs, messages, on_token, model)
+            gen.update(
+                output=out.to_message(),
+                usage_details={"input": out.prompt_tokens, "output": out.completion_tokens},
+                cost_details={"total": out.cost_usd},
+            )
+        return out
+
+    async def _invoke(
+        self,
+        litellm: Any,
+        kwargs: dict[str, Any],
+        messages: Sequence[Message],
+        on_token: TokenCallback | None,
+        model: str,
+    ) -> LLMResponse:
         t0 = time.perf_counter()
         if on_token is None:
             resp = await litellm.acompletion(**kwargs)
@@ -282,14 +306,6 @@ class ScriptedLLM:
             for word in resp.content.split(" "):
                 await on_token(word + " ")
         return resp
-
-
-async def stream_noop(_: str) -> None:  # pragma: no cover - convenience
-    return None
-
-
-async def collect(it: AsyncIterator[str]) -> str:  # pragma: no cover - convenience
-    return "".join([t async for t in it])
 
 
 _default: ChatLLM | None = None

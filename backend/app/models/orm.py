@@ -209,7 +209,7 @@ class Interaction(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
     )
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
-    type: Mapped[str] = mapped_column(String(16))  # shown|clicked|saved|dismissed|applied
+    type: Mapped[str] = mapped_column(String(16))  # shown|clicked|saved|unsaved|dismissed|applied
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

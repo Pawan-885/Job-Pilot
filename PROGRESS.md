@@ -9,7 +9,7 @@ first phase that is not marked ✅.
 | 1 — Foundation | ✅ done |
 | 2 — Ingestion | ✅ done |
 | 3 — Search | ✅ done |
-| 4 — Agent | ⏳ |
+| 4 — Agent | ✅ done (real-LLM run pending keys) |
 | 5 — Memory & personalisation | ⏳ |
 | 6 — Frontend | ⏳ |
 | 7 — Agent evals + hardening | ⏳ |
@@ -70,6 +70,22 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   added to tsvector (migration a1c2e3f4b5d6).
 - Tests: 28 total pass (search unit + DB tests with fake embeddings).
 
+## Phase 4 — Agent ✅ (code + tests; real-LLM behaviour unverified until keys exist)
+- LangGraph graph `START → extract_memory → prepare → agent ⇄ tools → END`
+  (`app/agent/graph.py`), context via `Runtime[AgentContext]`, tokens + tool events through the
+  custom stream, `AsyncPostgresSaver` checkpointer (thread = conversation id; in-memory in tests).
+- 9 typed tools with structured errors and Gemini-safe JSON schemas (`app/tools/*`).
+- LiteLLM gateway: retry w/ exponential backoff+jitter on transient errors → fallback model →
+  `LLMUnavailableError` with a user-safe message. Unit-tested with a fake `acompletion`.
+- `POST /chat` SSE, conversation history endpoints, magic-link auth (JWT via PyJWT), `/me/*`,
+  `/jobs/*`. Langfuse tracing (turn → llm generations / tool spans) with a no-op fallback.
+- Rolling summary when history > 16 messages (cut at a user message so tool calls/results are
+  never split). Prompt-injection layer for job text (`app/agent/safety.py`).
+- Verified live: app boots with the Postgres checkpointer; with no keys `/chat` returns the
+  friendly error; filtered `/search` returns Austin/Dallas/Plano jobs for `locations:["TX"]`.
+- Tests: 39 pass (11 new agent tests: tool loop, grounding, persistence, checkpointer history,
+  LLM outage, SSE + auth + cross-user isolation).
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -101,6 +117,18 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   to LLM paraphrases automatically when a key is present (`--generator auto`).
 - **D13 — Shared taxonomy/skills live in `app.core`**, ingestion imports from the app (not the
   reverse) so the deployed API doesn't need the ingestion package.
+
+- **D14 — Own LLM gateway instead of LiteLLM Router:** the retry → fallback → friendly-error
+  policy is ~60 lines, explicit and unit-testable; Router's config would hide it.
+- **D15 — Messages as OpenAI-format dicts in LangGraph state** (not LangChain message objects):
+  LiteLLM consumes them directly, one fewer translation layer.
+- **D16 — Memory extraction runs *before* the agent** each turn (so this turn already sees
+  the new profile), with a cheap regex pre-filter that skips it for messages like "thanks" /
+  "show more" (saves ~1 LLM call per such turn on the free tier).
+- **D17 — Magic links in AUTH_DEV_MODE are returned in the API response** (no free SMTP).
+  Optional Resend integration if `RESEND_API_KEY` is set. Trade-off: in dev mode, anyone can
+  sign in as any email — acceptable for a demo, documented in DEPLOY.md.
+- **D18 — Models warm up in a background thread at startup** (cold first search was 14 s).
 
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with

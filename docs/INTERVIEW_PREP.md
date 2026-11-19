@@ -65,3 +65,30 @@ Two things: `hnsw.ef_search = 100` widens the candidate list, and pgvector 0.8's
 `hnsw.iterative_scan = relaxed_order` keeps scanning the graph until enough rows satisfy the
 WHERE clause. Without it, "remote Python jobs in Austin" could return 2 results when 10 exist.
 All filters are bind parameters built by `build_where`, never string-formatted user input.
+
+## Phase 4 — Agent
+
+**Q1. Walk me through one chat turn.**
+The API saves the user message, then runs the LangGraph graph with `thread_id = conversation
+id`, so the Postgres checkpointer restores the previous state and I only send the new message.
+`extract_memory` updates profile/facts, `prepare` loads them into the system prompt (and folds
+old turns into a summary if the chat is long), then `agent` ⇄ `tools` loops until the model
+answers without tool calls (max 5 tool rounds). Tokens and tool events stream out over SSE via
+LangGraph's custom stream; at the end, new messages are persisted with token usage and latency.
+
+**Q2. What happens when Gemini is down or rate-limited?**
+The gateway classifies errors. Transient ones (timeout, 429, 5xx, connection) get up to 2
+retries with exponential backoff and jitter; then it switches to the fallback model on another
+provider (Groq). Non-transient errors (bad key) skip retries but still try the fallback. If
+everything fails, it raises `LLMUnavailableError` with a user-safe message, which the runner
+turns into an SSE `error` event plus a persisted assistant message — the stream always ends
+with `done`. One subtlety: once tokens have reached the user, we don't silently retry,
+because the user would see a half answer followed by a different full answer.
+
+**Q3. How do you stop the agent from hallucinating jobs?**
+Three layers. (1) The model can only learn about jobs through tools, and the prompt requires
+the job id with every recommendation and forbids stating fields that aren't in the tool result
+— nulls are passed explicitly ("salary: null = not disclosed") so "unknown" is visible.
+(2) `ToolContext.seen_job_ids` records every id a tool returned, so evals can check that every
+cited id was actually retrieved. (3) The agent eval checks cited salaries/locations against the
+DB row. Tests already assert "cited ids ⊆ returned ids" with the scripted LLM.

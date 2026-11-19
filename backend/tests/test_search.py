@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-
 import pytest
 from httpx import AsyncClient
 
-from app.search import embeddings
 from app.search.filters import SearchFilters, build_where
 from app.search.service import SearchService, rrf_fuse
-from tests.factories import fake_vec, insert_job, truncate_all
 
 # ---------- pure unit tests ----------
 
@@ -46,59 +42,8 @@ def test_build_where_remote_only_ignores_location_as_hard_filter() -> None:
 
 
 @pytest.fixture
-async def seeded(
-    migrated_db: None, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[dict[str, int]]:
-    from app.db.session import dispose_engine, get_sessionmaker
-
-    monkeypatch.setattr(embeddings, "embed_query", lambda q: fake_vec("python backend"))
-    async with get_sessionmaker()() as s:
-        await truncate_all(s)
-        ids = {
-            "py_austin": await insert_job(
-                s,
-                title="Python Backend Engineer",
-                description="Django REST APIs in Python.",
-                skills=["Python", "Django"],
-                embedding=fake_vec("python backend"),
-                salary_min=90000,
-                salary_max=120000,
-            ),
-            "java_remote": await insert_job(
-                s,
-                title="Java Developer",
-                description="Spring services.",
-                skills=["Java"],
-                is_remote=True,
-                location_raw="United States",
-                location_city=None,
-                location_state=None,
-                embedding=fake_vec("java"),
-                experience_level="mid_senior",
-            ),
-            "nurse_ca": await insert_job(
-                s,
-                title="Registered Nurse",
-                description="Patient care.",
-                skills=["Nursing"],
-                location_raw="San Diego, CA",
-                location_city="San Diego",
-                location_state="CA",
-                embedding=fake_vec("nurse"),
-                salary_min=60000,
-                salary_max=70000,
-            ),
-            "inactive": await insert_job(
-                s,
-                title="Python Developer",
-                description="Old Python job.",
-                is_active=False,
-                embedding=fake_vec("python backend"),
-            ),
-        }
-        await s.commit()
-    yield ids
-    await dispose_engine()
+async def seeded(seeded_jobs: dict[str, int]) -> dict[str, int]:
+    return seeded_jobs
 
 
 async def _svc_search(**kw: object) -> list[int]:
@@ -118,7 +63,9 @@ async def test_bm25_finds_keyword_and_skips_inactive(seeded: dict[str, int]) -> 
 
 @pytest.mark.db
 async def test_vector_and_hybrid(seeded: dict[str, int]) -> None:
-    assert (await _svc_search(query="server side dev", mode="vector"))[0] == seeded["py_austin"]
+    # fake embedder: query vector = fake_vec(first word) → both Python jobs are nearest.
+    top2 = (await _svc_search(query="python server side dev", mode="vector"))[:2]
+    assert set(top2) == {seeded["py_austin"], seeded["py_remote"]}
     hyb = await _svc_search(query="python", mode="hybrid")
     assert hyb[0] == seeded["py_austin"]
 
@@ -130,7 +77,7 @@ async def test_filters_respected(seeded: dict[str, int]) -> None:
         mode="hybrid",
         filters=SearchFilters(remote="remote_only"),
     )
-    assert ids == [seeded["java_remote"]]
+    assert set(ids) == {seeded["java_remote"], seeded["py_remote"]}
     ids = await _svc_search(
         query="nurse python java", mode="hybrid", filters=SearchFilters(salary_min=80000)
     )
