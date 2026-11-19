@@ -145,3 +145,69 @@ cross-encoder is what makes hybrid worth it: best on every query style, and +47%
 bm25 on the hardest style (skills-only queries, 0.112 → 0.164). LLM-paraphrased queries, which
 share fewer words with the posting, are expected to favour vectors more — re-run
 `python -m evals.search_eval --generate --generator llm` once an API key is set.
+
+## 5. Agent
+
+`START → extract_memory → prepare → agent ⇄ tools → END` (`backend/app/agent/graph.py`).
+
+- **State & checkpointing.** Messages are OpenAI-format dicts in LangGraph state, persisted by
+  `AsyncPostgresSaver` with `thread_id = conversation id`. A turn sends only the new user
+  message. The product's own `messages` table stores the same turns with token usage and
+  latency for the UI and analytics.
+- **Context window.** When un-summarised history exceeds 16 messages, the oldest part (cut at a
+  user message so a tool call is never separated from its result) is folded into
+  `summary`, which goes into the system prompt.
+- **Tools.** 9 tools, Pydantic in/out. Errors are returned as data (`{"ok": false, "error":
+  {code, message}}`) so the model can correct itself. Schemas are flattened (no `$ref`,
+  no `anyOf: null`) because Gemini rejects them.
+- **LLM gateway.** LiteLLM → retry with backoff+jitter on transient errors → fallback model →
+  friendly error. No retry once tokens have been streamed to the user.
+- **Grounding.** Job facts reach the model only via tool results; nulls are explicit; every
+  recommendation must carry its id; `seen_job_ids` lets evals check citations.
+- **Prompt injection.** Job text is wrapped in `<job_text>` and sanitised (tag look-alikes
+  neutralised, "ignore previous instructions"-style lines redacted). The system prompt says tag
+  contents are data. Tools are scoped to the signed-in user, so even a successful injection
+  can't reach other users' data.
+
+## 6. Memory & personalisation
+
+**Two kinds of memory.** The structured *profile* (roles, skills, locations, remote preference,
+experience, salary floor) drives filters and scoring. Free-text *facts* ("doesn't want night
+shifts") go into the system prompt and are searchable with `recall_memory`.
+
+**Extraction** runs before the agent on every user message that could contain a fact (a regex
+pre-filter skips "thanks" / "show more"). One JSON-mode LLM call proposes a profile update
+(`mode: add|replace`) and facts with `supersedes: [ids]`. Deterministic guards: confidence
+≥ 0.6, `supersedes` ids must be in this user's active set, skills normalised to the shared
+vocabulary, near-duplicate facts (cosine ≥ 0.92) skipped. Superseded facts keep a pointer to
+their replacement (audit trail); deleting a fact from the UI deletes its chain.
+
+**Ranking.** Retrieval (hybrid + rerank, top 30) under the user's hard constraints → a third
+"more like what you saved" channel (nearest neighbours of the saved-jobs centroid) → blended
+score:
+
+| Component | Weight | Signal |
+|---|---|---|
+| relevance | 0.30 | cross-encoder logit through `sigmoid(logit / 4)` |
+| skills | 0.20 | Jaccard(user skills, job skills) |
+| location | 0.15 | city/state match, remote vs preference |
+| experience | 0.10 | years → expected levels; adjacent level = 0.5 |
+| salary | 0.08 | disclosed range vs floor (USD only; other currencies neutral) |
+| recency | 0.05 | 0.5^(age / 14 days), age vs newest posting |
+| feedback | 0.12 | 0.5 + 2.5 · (max cos-sim to saved − max cos-sim to dismissed) |
+
+Missing information scores 0.5 (neutral) so "salary not disclosed" neither helps nor hurts.
+Every component and its human-readable reason are stored in `recommendations.reasons` and shown
+in the UI's "why this fits".
+
+**Hard constraints are never silently relaxed.** Only *location* may be relaxed (to remote jobs),
+and the response says so. A remote-only user never gets on-site jobs, even if that means fewer
+than k results. (A unit test caught an early version that dropped all filters when < k matched.)
+
+**Eval-driven calibration.** The first memory eval run showed the feedback term had no effect:
+bge-small cosine similarities cluster in ~[0.6, 0.9], so `sim_saved − sim_dismissed` was ±0.05,
+while a plain sigmoid on cross-encoder logits saturated relevance to ~0 or ~1. Fixes: tempered
+sigmoid (T=4), feedback difference scaled ×5, feedback weight 0.07 → 0.12, plus the
+saved-centroid retrieval channel (re-ranking can't promote what was never retrieved). Results
+are in `evals/results/memory.md`. With only 8 scenarios the weights are hand-set, not fitted;
+fitting them needs real interaction logs (see "what I'd do next").

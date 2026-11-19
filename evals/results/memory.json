@@ -1,0 +1,82 @@
+[
+  {
+    "scenario": "remote preference",
+    "metric": "share of top-5 that are remote",
+    "control": 0.2,
+    "with_memory": 1.0,
+    "target": 1.0,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 14.0
+  },
+  {
+    "scenario": "home city",
+    "metric": "share of top-5 in Chicago / IL",
+    "control": 0.2,
+    "with_memory": 1.0,
+    "target": 0.8,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 0.8
+  },
+  {
+    "scenario": "salary floor",
+    "metric": "share of top-5 with a disclosed salary \u2265 $120k (none below)",
+    "control": 0.0,
+    "with_memory": 0.6,
+    "target": 0.4,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 0.9
+  },
+  {
+    "scenario": "experience level",
+    "metric": "share of top-5 at internship/entry/associate level",
+    "control": 0.4,
+    "with_memory": 1.0,
+    "target": 0.8,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 0.8
+  },
+  {
+    "scenario": "skills",
+    "metric": "mean # of {Python, SQL, Tableau, Excel} listed per top-5 job",
+    "control": 0.8,
+    "with_memory": 2.0,
+    "target": 2.0,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 0.7
+  },
+  {
+    "scenario": "contradiction (on-site Austin \u2192 remote)",
+    "metric": "share of top-5 remote (control = stale on-site-Austin memory)",
+    "control": 0.0,
+    "with_memory": 1.0,
+    "target": 1.0,
+    "passed": true,
+    "superseded": 1,
+    "seconds": 0.9
+  },
+  {
+    "scenario": "feedback (saved analytics, dismissed sales)",
+    "metric": "share of top-5 that are data/analytics roles (explicit broad query)",
+    "control": 0.0,
+    "with_memory": 0.2,
+    "target": 0.4,
+    "passed": false,
+    "superseded": 0,
+    "seconds": 0.9
+  },
+  {
+    "scenario": "feedback, no query ('recommend me something')",
+    "metric": "share of top-5 that are data/analytics roles",
+    "control": 0.0,
+    "with_memory": 1.0,
+    "target": 0.6,
+    "passed": true,
+    "superseded": 0,
+    "seconds": 0.7
+  }
+]

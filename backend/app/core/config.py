@@ -18,13 +18,13 @@ class RankingWeights(BaseModel):
     They are deliberately config, not code: tuning them is an eval-driven exercise.
     """
 
-    relevance: float = 0.35  # reranker / hybrid relevance, min-max normalised per query
+    relevance: float = 0.30  # cross-encoder score through a tempered sigmoid
     skills: float = 0.20  # Jaccard overlap of user skills vs job skills
     location: float = 0.15  # city/state/remote match
     experience: float = 0.10  # experience-level fit
     salary: float = 0.08  # job salary vs user's minimum
     recency: float = 0.05  # exponential decay on posting age
-    feedback: float = 0.07  # similarity to saved jobs minus similarity to dismissed jobs
+    feedback: float = 0.12  # similarity to saved jobs minus similarity to dismissed jobs
 
 
 class Settings(BaseSettings):
@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # --- ranking ---
     ranking_weights: RankingWeights = Field(default_factory=RankingWeights)
     recency_half_life_days: float = 14.0
+    # Cross-encoder logits span roughly [-11, 11]; a plain sigmoid saturates to 0/1 and lets
+    # relevance swamp every personal signal. logit/4 keeps the ordering but leaves headroom.
+    relevance_temperature: float = 4.0
+    # bge-small cosine similarities cluster in ~[0.6, 0.9], so saved-vs-dismissed differences
+    # are small (±0.1); scale them before mapping to [0, 1].
+    feedback_scale: float = 5.0
     recency_reference: Literal["index_max", "now"] = "index_max"
 
     # --- auth ---

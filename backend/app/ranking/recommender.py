@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -12,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.memory.profile import Profile, get_profile
+from app.memory.profile import Profile, ensure_user, get_profile
 from app.models.orm import Recommendation
 from app.ranking.scorer import NEUTRAL, Scored, score_job, sigmoid
 from app.search.filters import SearchFilters
@@ -111,6 +112,7 @@ async def score_cards(
                 if e is not None
                 else None,
                 _max_sim(e, dismissed_v) if e is not None else None,
+                s.feedback_scale,
             )
         )
     return out
@@ -123,11 +125,63 @@ async def score_jobs_for_user(
     return await score_cards(session, user_id, profile, cards, {})
 
 
+async def _saved_titles_query(session: AsyncSession, saved: set[int]) -> str:
+    """No profile yet but the user saved jobs → "more roles like the ones you saved"."""
+    if not saved:
+        return ""
+    titles = (
+        (
+            await session.execute(
+                text("SELECT DISTINCT title FROM jobs WHERE id = ANY(:ids) LIMIT 3"),
+                {"ids": sorted(saved)},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return " or ".join(titles)
+
+
+async def _more_like_saved(
+    session: AsyncSession,
+    svc: SearchService,
+    saved: set[int],
+    filters: SearchFilters,
+    already: set[int],
+    query: str,
+    limit: int = 10,
+) -> list[tuple[JobCard, float]]:
+    if not saved:
+        return []
+    embs = await _embeddings(session, sorted(saved))
+    if not embs:
+        return []
+    centroid = np.mean(list(embs.values()), axis=0)
+    centroid /= np.linalg.norm(centroid) or 1.0
+    near = await svc.vector_by_embedding(
+        [float(x) for x in centroid], filters, limit + len(already)
+    )
+    ids = [i for i, _ in near if i not in already and i not in saved][:limit]
+    if not ids:
+        return []
+    cards = await svc.cards(ids)
+    ordered = [cards[i] for i in ids if i in cards]
+    # Same relevance scale as the main pool: cross-encoder score against the user's query.
+    from app.search.embeddings import rerank_scores
+    from app.search.service import rerank_text
+
+    scores = await asyncio.to_thread(rerank_scores, query, [rerank_text(c) for c in ordered])
+    temp = get_settings().relevance_temperature
+    return [(c, sigmoid(sc, temp)) for c, sc in zip(ordered, scores, strict=True)]
+
+
 def _filter_ladder(profile: Profile, exclude: list[int]) -> list[tuple[str, SearchFilters]]:
-    """Strictest → loosest. We stop at the first step that returns enough candidates and
-    report what was relaxed, so the agent can be honest about it."""
+    """Strictest → loosest. Only *location* is ever relaxed (and then only to remote jobs):
+    remote/on-site preference and a salary floor are user constraints we never silently drop —
+    fewer results beat wrong results. The caller reports what was relaxed."""
     usd_min = profile.salary_min if (profile.salary_currency or "USD") == "USD" else None
-    remote = {"remote": "remote_only", "onsite": "onsite_only"}.get(profile.remote_pref or "")
+    pref = profile.remote_pref
+    remote = {"remote": "remote_only", "onsite": "onsite_only"}.get(pref or "")
     if remote is None and profile.locations:
         remote = "include_remote"
     strict = SearchFilters(
@@ -136,11 +190,12 @@ def _filter_ladder(profile: Profile, exclude: list[int]) -> list[tuple[str, Sear
         salary_min=usd_min,
         exclude_job_ids=exclude,
     )
-    no_loc = strict.model_copy(
-        update={"locations": [], "remote": "remote_only" if profile.locations else remote}
-    )
-    nothing = SearchFilters(exclude_job_ids=exclude)
-    return [("none", strict), ("location", no_loc), ("all filters", nothing)]
+    ladder = [("none", strict)]
+    if profile.locations and pref != "onsite":
+        ladder.append(
+            ("location", strict.model_copy(update={"locations": [], "remote": "remote_only"}))
+        )
+    return ladder
 
 
 async def recommend(
@@ -148,45 +203,58 @@ async def recommend(
 ) -> RecommendationSet:
     s = get_settings()
     profile = await get_profile(session, user_id)
-    q = query or profile_query(profile)
+    saved, dismissed = await feedback_sets(session, user_id)
+    q = query or profile_query(profile) or await _saved_titles_query(session, saved)
     if not q:
         return RecommendationSet(
             items=[],
             profile_desc=profile.describe(),
             note="Profile is empty: ask what roles/skills the user wants first.",
         )
-    saved, dismissed = await feedback_sets(session, user_id)
     exclude = sorted(saved | dismissed)
     svc = SearchService(session)
     relaxed = "none"
     hits = []
+    used_filters = SearchFilters(exclude_job_ids=exclude)
     for step, f in _filter_ladder(profile, exclude):
         res = await svc.search(q, f, "hybrid_rerank", k=s.rerank_top_n)
-        hits, relaxed = res.hits, step
+        hits, relaxed, used_filters = res.hits, step, f
         if len(hits) >= k:
             break
     relevance = {
-        h.job.id: sigmoid(h.components["rerank_score"])  # type: ignore[arg-type]
+        h.job.id: sigmoid(h.components["rerank_score"], s.relevance_temperature)  # type: ignore[arg-type]
         if h.components.get("rerank_score") is not None
         else NEUTRAL
         for h in hits
     }
-    scored = await score_cards(session, user_id, profile, [h.job for h in hits], relevance)
+    cards = [h.job for h in hits]
+    # "More like what you saved": a third retrieval channel. The feedback term can only
+    # re-rank candidates that were retrieved, so without this, saving five data-analyst jobs
+    # couldn't surface a sixth one for a broad query like "entry level jobs".
+    extra = await _more_like_saved(session, svc, saved, used_filters, {c.id for c in cards}, q)
+    for c, rel in extra:
+        cards.append(c)
+        relevance[c.id] = rel
+    scored = await score_cards(session, user_id, profile, cards, relevance)
     scored.sort(key=lambda x: -x.score)
     top = scored[:k]
+    await ensure_user(session, user_id)
     session.add_all(
         Recommendation(user_id=user_id, job_id=r.job.id, score=r.score, reasons=r.reasons)
         for r in top
     )
     await session.commit()
-    note = None
-    if relaxed != "none":
-        note = f"Not enough matches with your filters; relaxed: {relaxed}."
-        if relaxed == "location" and profile.locations:
-            note += (
-                f" No/too few jobs in {', '.join(profile.locations)} (the index has US "
-                "postings only), showing remote roles instead."
-            )
+    notes = []
+    if profile.locations and top and not any(r.reasons["location"].startswith("in ") for r in top):
+        notes.append(
+            f"No matching jobs in {', '.join(profile.locations)} (the index has US postings "
+            "only); showing remote roles instead."
+        )
+    elif relaxed != "none":
+        notes.append(f"Too few matches; relaxed the {relaxed} filter.")
+    if len(top) < k:
+        notes.append(f"Only {len(top)} jobs match all of your constraints.")
+    note = " ".join(notes) or None
     return RecommendationSet(
         items=top, profile_desc=profile.describe(), note=note, relaxed=[relaxed]
     )

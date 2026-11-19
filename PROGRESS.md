@@ -10,7 +10,7 @@ first phase that is not marked ✅.
 | 2 — Ingestion | ✅ done |
 | 3 — Search | ✅ done |
 | 4 — Agent | ✅ done (real-LLM run pending keys) |
-| 5 — Memory & personalisation | ⏳ |
+| 5 — Memory & personalisation | ✅ done |
 | 6 — Frontend | ⏳ |
 | 7 — Agent evals + hardening | ⏳ |
 | 8 — Deploy | ⏳ |
@@ -86,6 +86,20 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
 - Tests: 39 pass (11 new agent tests: tool loop, grounding, persistence, checkpointer history,
   LLM outage, SSE + auth + cross-user isolation).
 
+## Phase 5 — Memory & personalisation ✅
+- Extractor (`app/memory/extractor.py`), fact store with dedupe/supersede/recall/delete-chain
+  (`app/memory/store.py`), profile repo, scorer (`app/ranking/scorer.py`), recommender with
+  filter ladder + saved-centroid retrieval (`app/ranking/recommender.py`), `/me/*` endpoints.
+- **Memory eval (gold extractions, 20,200-job index): 7/8 scenarios pass** — remote 0.2→1.0,
+  home city 0.2→1.0, salary floor 0.0→0.6, experience level 0.4→1.0, skills 0.8→2.0 matched,
+  contradiction (stale on-site Austin → remote) 0.0→1.0, saved-feedback w/o query 0.0→1.0.
+  Fails: saved-feedback with an explicit broad query ("entry level jobs") 0.0→0.2 (target 0.4) —
+  the explicit query rightly dominates; logged as a limitation.
+- Bugs found by tests/evals and fixed: ladder dropped remote-only constraint; `recommend` for a
+  brand-new user violated the FK; feedback term had no effect (calibration, see DESIGN §6);
+  a user with saved jobs but no profile got no recommendations.
+- Tests: 50 pass.
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -129,6 +143,13 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   Optional Resend integration if `RESEND_API_KEY` is set. Trade-off: in dev mode, anyone can
   sign in as any email — acceptable for a demo, documented in DEPLOY.md.
 - **D18 — Models warm up in a background thread at startup** (cold first search was 14 s).
+
+- **D19 — Only location is ever relaxed** in recommendations; remote/on-site and salary floor
+  are hard constraints.
+- **D20 — Ranking weights hand-set and documented**, calibrated on the memory eval (8 scenarios);
+  not fitted — too little data to fit without overfitting.
+- **D21 — Contradiction eval uses a "stale memory" control** rather than an empty user, so it
+  measures "newest fact wins", not chance.
 
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with

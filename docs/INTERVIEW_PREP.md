@@ -92,3 +92,27 @@ the job id with every recommendation and forbids stating fields that aren't in t
 (2) `ToolContext.seen_job_ids` records every id a tool returned, so evals can check that every
 cited id was actually retrieved. (3) The agent eval checks cited salaries/locations against the
 DB row. Tests already assert "cited ids ⊆ returned ids" with the scripted LLM.
+
+## Phase 5 — Memory & personalisation
+
+**Q1. How do you handle a user who contradicts themselves ("on-site in Bengaluru" → "remote now")?**
+The extractor sees the active facts with ids and returns the new fact with `supersedes: [old id]`
+and a profile update with `mode: replace`. The store sets `superseded_by` on the old row (scoped
+to the same user; ids not in the user's active set are ignored), so it drops out of the prompt
+and recall but stays as history. The memory eval checks this end to end: a user whose memory
+still holds "on-site Austin" gets 0/5 remote jobs; after the contradiction, 5/5.
+
+**Q2. Your feedback signal didn't work at first. How did you find and fix it?**
+The memory eval: saving three data-analyst jobs changed nothing. Debugging the per-component
+scores showed two calibration problems: bge cosine similarities sit in a narrow band, so
+"similar to saved minus similar to dismissed" was ±0.05; and a raw sigmoid on cross-encoder
+logits made relevance ~0 or ~1, swamping everything personal. I tempered the sigmoid (logit/4),
+scaled the feedback difference ×5, and added a retrieval channel for neighbours of the
+saved-jobs centroid, because re-ranking can't promote jobs that were never retrieved.
+"Recommend me something" after saving analyst jobs went from 0/5 to 5/5 analytics roles.
+
+**Q3. Why not let the LLM do the ranking?**
+Cost, latency and auditability. The blend is deterministic, explainable per component (the UI
+shows exactly why a job ranks), testable with unit tests, and costs zero tokens. The LLM's job
+is the conversation: understanding the user, choosing tools, and turning component scores into
+a readable "why this fits" — grounded in the numbers, not inventing them.

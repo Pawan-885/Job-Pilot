@@ -20,7 +20,8 @@ from app.search.service import JobCard
 NEUTRAL = 0.5
 
 
-def sigmoid(x: float) -> float:
+def sigmoid(x: float, temperature: float = 1.0) -> float:
+    x = x / temperature
     return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, x))))
 
 
@@ -113,13 +114,19 @@ def recency_score(posted: datetime | None, reference: datetime, half_life_days: 
     return float(0.5 ** (age_days / half_life_days))
 
 
-def feedback_score(sim_saved: float | None, sim_dismissed: float | None) -> float:
-    """0.5 + ½(max cos-sim to saved jobs − max cos-sim to dismissed jobs), clipped to [0, 1]."""
-    s = sim_saved if sim_saved is not None else 0.0
-    d = sim_dismissed if sim_dismissed is not None else 0.0
+def feedback_score(
+    sim_saved: float | None, sim_dismissed: float | None, scale: float = 5.0
+) -> float:
+    """0.5 + ½·scale·(max cos-sim to saved − max cos-sim to dismissed), clipped to [0, 1].
+
+    With only saved (or only dismissed) jobs, the missing side is the neutral midpoint of
+    typical similarities (0.75) rather than 0, which would make *every* job look "similar to
+    saved"."""
     if sim_saved is None and sim_dismissed is None:
         return NEUTRAL
-    return max(0.0, min(1.0, 0.5 + 0.5 * (s - d)))
+    s = sim_saved if sim_saved is not None else 0.75
+    d = sim_dismissed if sim_dismissed is not None else 0.75
+    return max(0.0, min(1.0, 0.5 + 0.5 * scale * (s - d)))
 
 
 @dataclass
@@ -139,6 +146,7 @@ def score_job(
     half_life_days: float,
     sim_saved: float | None = None,
     sim_dismissed: float | None = None,
+    feedback_scale: float = 5.0,
 ) -> Scored:
     sk, matched = skills_score(profile.skills, card.skills)
     loc, loc_why = location_score(profile, card)
@@ -147,7 +155,7 @@ def score_job(
         profile.salary_min, profile.salary_currency, card.salary_min, card.salary_max
     )
     rec = recency_score(card.posted_at, reference_time, half_life_days)
-    fb = feedback_score(sim_saved, sim_dismissed)
+    fb = feedback_score(sim_saved, sim_dismissed, feedback_scale)
     comps = {
         "relevance": round(relevance, 4),
         "skills": round(sk, 4),

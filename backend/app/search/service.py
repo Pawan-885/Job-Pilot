@@ -162,6 +162,12 @@ class SearchService:
         from app.search.embeddings import embed_query
 
         qvec = await asyncio.to_thread(embed_query, query)
+        return await self.vector_by_embedding(qvec, filters, limit)
+
+    async def vector_by_embedding(
+        self, qvec: list[float], filters: SearchFilters, limit: int
+    ) -> list[tuple[int, float]]:
+        """Nearest neighbours of an arbitrary vector (e.g. the centroid of saved jobs)."""
         where, params = build_where(filters)
         # Filtered HNSW search can return < limit rows because filtering happens after the
         # graph walk. pgvector ≥ 0.8 iterative scans keep walking until enough rows pass.
