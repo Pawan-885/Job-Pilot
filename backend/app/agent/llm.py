@@ -308,13 +308,72 @@ class ScriptedLLM:
         return resp
 
 
+class MockLLM(ScriptedLLM):
+    """LLM_MOCK=true: deterministic, rule-based agent for local UI development. It drives the
+    real tools (search/recommend) so cards, streaming and memory panels can be exercised
+    without an API key. Never used unless explicitly enabled."""
+
+    def __init__(self) -> None:
+        super().__init__(fn=self._respond)
+
+    @staticmethod
+    def _respond(
+        messages: Sequence[Message], tools: Sequence[dict[str, Any]] | None
+    ) -> LLMResponse:
+        first = str(messages[0].get("content", ""))
+        if "Extract durable facts" in first:
+            return LLMResponse(content='{"profile_update": {}, "facts": []}', model="mock")
+        if "Summarise the earlier part" in first:
+            return LLMResponse(content="(mock summary)", model="mock")
+        last = messages[-1]
+        if last.get("role") == "tool":
+            result = json.loads(str(last.get("content") or "{}"))
+            jobs = result.get("jobs", [])
+            if not jobs:
+                return LLMResponse(
+                    content="I couldn't find matches. Try a broader search.", model="mock"
+                )
+            lines = []
+            for j in jobs[:5]:
+                why = (
+                    ", ".join(j.get("reasons", {}).get("matched_skills", [])[:3])
+                    or "matches your search"
+                )
+                loc = "Remote" if j.get("remote") else j.get("location") or "location not listed"
+                lines.append(
+                    f"- **{j['title']} — {j.get('company') or 'company not listed'}** "
+                    f"(job #{j['id']}), {loc}, {j.get('salary') or 'salary not listed'}. "
+                    f"Why it fits: {why}."
+                )
+            return LLMResponse(
+                content="Here's what I found:\n"
+                + "\n".join(lines)
+                + "\n\n_(mock LLM mode — set GEMINI_API_KEY for real answers)_",
+                model="mock",
+            )
+        text = str(last.get("content", ""))
+        if not tools:
+            return LLMResponse(content="(mock) Done.", model="mock")
+        name, args = (
+            ("recommend_jobs", {"k": 5})
+            if "recommend" in text.lower()
+            else ("search_jobs", {"query": text[:300], "k": 5})
+        )
+        return LLMResponse(
+            tool_calls=[
+                ToolCall(id="mock_1", name=name, arguments=args, raw_arguments=json.dumps(args))
+            ],
+            model="mock",
+        )
+
+
 _default: ChatLLM | None = None
 
 
 def get_llm() -> ChatLLM:
     global _default
     if _default is None:
-        _default = LiteLLMGateway()
+        _default = MockLLM() if get_settings().llm_mock else LiteLLMGateway()
     return _default
 
 

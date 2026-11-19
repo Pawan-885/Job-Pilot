@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --primary: 221 83% 45%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 32% 95%;
+    --secondary-foreground: 222 47% 15%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 40%;
+    --accent: 214 60% 94%;
+    --accent-foreground: 222 47% 15%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 60% 34%;
+    --border: 214 32% 89%;
+    --input: 214 32% 85%;
+    --ring: 221 83% 45%;
+    --radius: 0.6rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: 222 40% 7%;
+      --foreground: 210 40% 96%;
+      --card: 222 35% 10%;
+      --card-foreground: 210 40% 96%;
+      --primary: 217 91% 62%;
+      --primary-foreground: 222 47% 8%;
+      --secondary: 217 30% 17%;
+      --secondary-foreground: 210 40% 96%;
+      --muted: 217 30% 15%;
+      --muted-foreground: 215 20% 68%;
+      --accent: 217 35% 20%;
+      --accent-foreground: 210 40% 96%;
+      --destructive: 0 70% 55%;
+      --destructive-foreground: 0 0% 100%;
+      --success: 152 55% 50%;
+      --border: 217 30% 20%;
+      --input: 217 30% 25%;
+      --ring: 217 91% 62%;
+    }
+  }
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; }
+}
+
+.prose-chat p { @apply my-1.5 leading-relaxed; }
+.prose-chat ul { @apply my-1.5 list-disc pl-5 space-y-1; }
+.prose-chat ol { @apply my-1.5 list-decimal pl-5 space-y-1; }
+.prose-chat strong { @apply font-semibold; }
+.prose-chat a { @apply text-primary underline underline-offset-2; }
+.prose-chat code { @apply rounded bg-muted px-1 py-0.5 text-[0.85em]; }

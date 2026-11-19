@@ -11,7 +11,7 @@ first phase that is not marked ✅.
 | 3 — Search | ✅ done |
 | 4 — Agent | ✅ done (real-LLM run pending keys) |
 | 5 — Memory & personalisation | ✅ done |
-| 6 — Frontend | ⏳ |
+| 6 — Frontend | ✅ done |
 | 7 — Agent evals + hardening | ⏳ |
 | 8 — Deploy | ⏳ |
 | 9 — Polish | ⏳ |
@@ -100,6 +100,21 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   a user with saved jobs but no profile got no recommendations.
 - Tests: 50 pass.
 
+## Phase 6 — Frontend ✅
+- Next.js 14 App Router + Tailwind + shadcn/ui-style components (hand-added: Button, Card,
+  Input/Textarea, Badge — shadcn is copy-in source, and its current CLI targets Tailwind v4).
+- Pages: `/login` (magic link), `/auth/verify`, `/` chat (conversation list · streaming chat
+  with tool chips + job cards · editable "What I know about you" panel), `/saved`.
+- SSE-over-POST client (`src/lib/sse.ts`) since EventSource can't send a body/auth header.
+- Job cards: save / dismiss / unsave, "why this fits" (server reasons + component bars for
+  recommendations; client-side skill match for plain search results), posting excerpt.
+- `LLM_MOCK=true` dev mode (rule-based stand-in that drives the real tools) to exercise the UI
+  with no API key. Clearly labelled in answers.
+- Verified in the browser (mock mode): login → chat → cards → save → profile edit → matched
+  skills highlighted → recommendations with reasons → saved page; mobile 375px + light theme.
+  Found/fixed: raw JSON validation errors on login; overlapping component label.
+- `tsc --noEmit`, `next lint`, `next build` all clean.
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -150,6 +165,11 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   not fitted — too little data to fit without overfitting.
 - **D21 — Contradiction eval uses a "stale memory" control** rather than an empty user, so it
   measures "newest fact wins", not chance.
+
+- **D22 — JWT in localStorage** (not an httpOnly cookie): the API and frontend live on different
+  origins (Render vs Vercel); cookies would need SameSite=None + CSRF protection. Trade-off
+  (XSS exposure) noted in DESIGN.md; the app renders no user HTML (react-markdown, no raw HTML).
+- **D23 — `LLM_MOCK` dev mode** added for UI development without API quota.
 
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with

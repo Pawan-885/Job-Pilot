@@ -116,3 +116,25 @@ Cost, latency and auditability. The blend is deterministic, explainable per comp
 shows exactly why a job ranks), testable with unit tests, and costs zero tokens. The LLM's job
 is the conversation: understanding the user, choosing tools, and turning component scores into
 a readable "why this fits" — grounded in the numbers, not inventing them.
+
+## Phase 6 — Frontend
+
+**Q1. Why parse SSE manually instead of using EventSource?**
+`EventSource` only does GET and can't set headers, but `/chat` needs a JSON body and a Bearer
+token. So the client POSTs with `fetch`, reads `response.body` as a stream, splits on blank
+lines and parses `data:` lines. It also handles 401 (redirect to login) and 429 (friendly
+"slow down"). The server sends a 15-second ping so proxies don't close idle streams.
+
+**Q2. How does the UI show "why this fits" without the LLM making things up?**
+For recommendations, the card renders the server's per-component scores and reason strings
+(`recommendations.reasons`) as bars and bullet points — the numbers come from the ranker, not
+the LLM. For plain search results there's no per-user scoring, so the card only highlights
+the job's skills that are in the user's profile. The LLM's text explanation sits next to
+cards whose facts the user can check.
+
+**Q3. Where is the JWT stored, and what are the trade-offs?**
+localStorage. The API (Render) and frontend (Vercel) are on different origins, so an httpOnly
+cookie would need `SameSite=None; Secure` plus CSRF protection. localStorage is exposed to XSS,
+so I avoid rendering raw HTML anywhere (react-markdown without `rehype-raw`; job text shown as
+plain text). For a production launch I'd put both behind one domain and switch to httpOnly
+cookies.
