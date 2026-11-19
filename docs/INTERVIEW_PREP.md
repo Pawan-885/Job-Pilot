@@ -138,3 +138,29 @@ cookie would need `SameSite=None; Secure` plus CSRF protection. localStorage is 
 so I avoid rendering raw HTML anywhere (react-markdown without `rehype-raw`; job text shown as
 plain text). For a production launch I'd put both behind one domain and switch to httpOnly
 cookies.
+
+## Phase 7 — Agent evals + hardening
+
+**Q1. How do you evaluate an agent, not just a model?**
+Scripted multi-turn conversations run through the real graph and index, with two layers.
+Deterministic checks catch what must never happen and are cheap to run on every change: wrong
+or missing tool calls, profile fields not extracted, a shown job violating a stated constraint
+(checked against the DB row), a cited job id that no tool returned, a salary that doesn't match
+the posting, a leaked system prompt. An LLM judge (a different provider than the agent, to
+limit self-preference) scores softer qualities on a rubric. I also log latency, LLM calls,
+tokens and cost per conversation, and keep transcripts with 30 flagged for human review.
+
+**Q2. What are your prompt-injection defences, and what are their limits?**
+Job descriptions are untrusted, so they're wrapped in `<job_text>` tags that the system prompt
+declares as data. Tag look-alikes inside postings are neutralised so a posting can't close the
+wrapper, and lines addressed to an AI ("ignore previous instructions…") are redacted. The real
+safety net is capability-based: tools are typed and scoped to the signed-in user, there's no
+tool that browses URLs or emails anyone, so a successful injection can at worst make one answer
+worse. Regex redaction is bypassable; I treat it as defence in depth, not the main control.
+
+**Q3. Why an in-memory rate limiter? Isn't that wrong behind a load balancer?**
+For one free-tier instance it's exact and has zero dependencies. It sits behind a
+`RateLimiter` protocol, so going multi-instance means a Redis implementation (sorted set per
+key, ZREMRANGEBYSCORE + ZCARD in a pipeline) without touching the middleware. Keys are the user
+id from the JWT when present, otherwise the client IP from `X-Forwarded-For`, and chat has a
+much tighter budget than other endpoints because each turn costs several LLM calls.

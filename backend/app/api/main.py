@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.agent.llm import get_llm
 from app.agent.runner import ChatService, set_chat_service
+from app.api.middleware import HardeningMiddleware
 from app.api.routes import auth, chat, health, jobs, me, search
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
@@ -73,6 +74,9 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_json)
     app = FastAPI(title="JobPilot API", version="0.1.0", lifespan=lifespan)
+    # Order: CORS is added last so it is the outermost layer — 429/413 responses still carry
+    # CORS headers and the browser can read them.
+    app.add_middleware(HardeningMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

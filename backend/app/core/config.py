@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -97,6 +97,16 @@ class Settings(BaseSettings):
     # --- data ---
     raw_data_dir: Path = REPO_ROOT / "data" / "raw"
     work_dir: Path = REPO_ROOT / "data" / "work"
+
+    @model_validator(mode="after")
+    def _prod_guards(self) -> Settings:
+        if self.env == "prod":
+            secret = self.jwt_secret.get_secret_value()
+            if len(secret) < 32 or "change-me" in secret or "insecure" in secret:
+                raise ValueError("JWT_SECRET must be a random string of at least 32 chars in prod")
+            if self.llm_mock:
+                raise ValueError("LLM_MOCK must not be enabled in prod")
+        return self
 
     @property
     def sync_database_url(self) -> str:

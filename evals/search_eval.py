@@ -171,12 +171,17 @@ async def generate(n: int, seed: int, generator: str) -> list[EvalQuery]:
     for job in rows:
         if len(out) >= n:
             break
-        style = "llm" if generator == "llm" else styles[len(out) % 3]
-        q = (
-            await _llm_query(dict(job))
-            if generator == "llm"
-            else _template_query(dict(job), style, rng)
-        )
+        q: str | None = None
+        if generator == "llm":
+            style, q = "llm", await _llm_query(dict(job))
+        else:
+            # Rotate styles for balance; if the preferred style can't apply to this job (e.g.
+            # too few skills), fall back to the next one instead of skipping the job.
+            start = len(out) % 3
+            for style in styles[start:] + styles[:start]:
+                q = _template_query(dict(job), style, rng)
+                if q:
+                    break
         if not q:
             continue
         key = re.sub(r"\W+", " ", job["title"]).lower() + "|" + (job["company"] or "").lower()
@@ -196,8 +201,8 @@ async def generate(n: int, seed: int, generator: str) -> list[EvalQuery]:
     return out
 
 
-def load_queries() -> list[EvalQuery]:
-    return [EvalQuery(**json.loads(line)) for line in DATA.read_text().splitlines() if line]
+def load_queries(path: Path = DATA) -> list[EvalQuery]:
+    return [EvalQuery(**json.loads(line)) for line in path.read_text().splitlines() if line]
 
 
 async def run(queries: list[EvalQuery], modes: list[SearchMode], k: int = 10) -> dict[str, Any]:
@@ -288,18 +293,20 @@ async def amain(argv: list[str] | None = None) -> dict[str, Any]:
     ap.add_argument("--limit", type=int, default=0, help="only first N queries (smoke)")
     ap.add_argument("--modes", default=",".join(MODES))
     ap.add_argument("--out", default="search.md")
+    ap.add_argument("--queries-file", default=str(DATA))
     a = ap.parse_args(argv)
     settings = get_settings()
     generator = a.generator
     if generator == "auto":
         generator = "llm" if settings.llm_available else "template"
 
-    if a.generate or not DATA.exists():
+    qpath = Path(a.queries_file)
+    if a.generate or not qpath.exists():
         qs = await generate(a.n, a.seed, generator)
-        DATA.parent.mkdir(parents=True, exist_ok=True)
-        DATA.write_text("\n".join(json.dumps(asdict(q)) for q in qs) + "\n")
-        print(f"wrote {len(qs)} queries → {DATA}")
-    queries = load_queries()
+        qpath.parent.mkdir(parents=True, exist_ok=True)
+        qpath.write_text("\n".join(json.dumps(asdict(q)) for q in qs) + "\n")
+        print(f"wrote {len(qs)} queries → {qpath}")
+    queries = load_queries(qpath)
     if a.limit:
         queries = queries[: a.limit]
     modes: list[SearchMode] = [m for m in a.modes.split(",") if m in MODES]

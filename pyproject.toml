@@ -73,6 +73,7 @@ known-first-party = ["app", "ingestion", "evals"]
 [tool.ruff.lint.per-file-ignores]
 "backend/alembic/versions/*" = ["E501"]
 "backend/tests/conftest.py" = ["E402"]
+"evals/*" = ["E501", "ASYNC240"]  # offline CLIs: long report f-strings, blocking file IO is fine
 
 [tool.mypy]
 python_version = "3.12"

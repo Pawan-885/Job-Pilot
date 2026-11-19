@@ -12,7 +12,7 @@ first phase that is not marked ✅.
 | 4 — Agent | ✅ done (real-LLM run pending keys) |
 | 5 — Memory & personalisation | ✅ done |
 | 6 — Frontend | ✅ done |
-| 7 — Agent evals + hardening | ⏳ |
+| 7 — Agent evals + hardening | ✅ done (real agent-eval run pending keys) |
 | 8 — Deploy | ⏳ |
 | 9 — Polish | ⏳ |
 
@@ -115,6 +115,20 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   Found/fixed: raw JSON validation errors on login; overlapping component label.
 - `tsc --noEmit`, `next lint`, `next build` all clean.
 
+## Phase 7 — Agent evals + hardening ✅ (harness done; real-LLM numbers pending keys)
+- Hardening (`app/api/middleware.py`): sliding-window rate limiter behind a `RateLimiter`
+  protocol (chat 12/min/user, API 120/min/user-or-IP, `Retry-After`), 64 KB body cap, request
+  ids + structured access logs, JSON 500 handler without stack traces, `nosniff`. Prod config
+  guards: JWT secret ≥ 32 chars, LLM_MOCK forbidden. Prompt-injection sanitiser tests
+  (redaction, wrapper can't be closed from inside, benign text untouched).
+- Agent eval: 40 cases / 6 personas (`evals/agent_cases.py`), deterministic checks + judge on
+  the other provider, latency/tokens/cost, transcripts, 30 flagged for review.
+  **Verified with `--llm mock` only** (no keys): 40/40 run; checks behave (mock fails
+  profile/constraint checks as it should). Found & fixed a false positive (titles with "$72K").
+- `make eval` (`evals/run_all.py`) and `make eval-smoke` (synthetic 80-job fixture index, so
+  CI needs no dataset). Smoke verified against an empty DB.
+- Tests: 59 pass. `docs/EVALS.md` written.
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -171,12 +185,21 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   (XSS exposure) noted in DESIGN.md; the app renders no user HTML (react-markdown, no raw HTML).
 - **D23 — `LLM_MOCK` dev mode** added for UI development without API quota.
 
+- **D24 — In-memory rate limiter** (single free-tier instance) behind a protocol; Redis
+  implementation is the swap for multi-instance.
+- **D25 — Judge = fallback provider** (Groq) to reduce self-preference bias.
+- **D26 — CI smoke uses synthetic fixtures**, not the Kaggle data (licence/size).
+
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with
   `GEMINI_API_KEY`, `GROQ_API_KEY`, `LANGFUSE_*`. Without it, LLM features run in tests only.
 - **gh CLI not installed** → `brew install gh && gh auth login`, then create the repo and push.
 
 ## Human TODO
+- [ ] With keys set, run the real agent eval: `uv run python -m evals.agent_eval --pause 4`,
+      then the LLM memory eval `uv run python -m evals.memory_eval --extractor llm`, and
+      regenerate LLM search queries `uv run python -m evals.search_eval --generate --generator llm`.
+- [ ] Spot-check the 30 agent transcripts flagged in `evals/results/agent_transcripts.jsonl`.
 - [ ] Add `.env` with keys (see above).
 - [ ] Spot-check the 30 search-eval queries flagged `"needs_human_review": true` in
       `evals/data/search_queries.jsonl` (is the source job really a good answer?).
