@@ -164,3 +164,46 @@ For one free-tier instance it's exact and has zero dependencies. It sits behind 
 key, ZREMRANGEBYSCORE + ZCARD in a pipeline) without touching the middleware. Keys are the user
 id from the JWT when present, otherwise the client IP from `X-Forwarded-For`, and chat has a
 much tighter budget than other endpoints because each turn costs several LLM calls.
+
+## Phase 8 — Deploy
+
+**Q1. Why isn't this on Render's free tier like the spec suggested?**
+I measured it: the API container uses ~600 MB warm (torch alone is ~680 MB on disk and a few
+hundred MB resident, plus two models). Render free gives 512 MB, so it would OOM-loop. Hugging
+Face Spaces' free Docker tier has 16 GB RAM, so that's the recommended free host, with
+`render.yaml` kept for a paid plan. The real fix is an ONNX/int8 runtime for the two small
+models, which drops torch entirely.
+
+**Q2. How do you get 20k embeddings into the production database?**
+Not by re-embedding on a small cloud CPU. `scripts/seed_prod.sh` runs Alembic against Neon
+(which creates the pgvector extension), dumps the local `jobs` table data-only (the generated
+`search_tsv` column is recomputed on insert) and loads it. It refuses to run if the remote
+already has jobs, because `TRUNCATE … CASCADE` would also wipe users' saved jobs; live updates
+go through the refresh job instead.
+
+**Q3. What does CI check?**
+Two jobs. Backend: ruff, mypy --strict, 59 pytest tests against a pgvector service container,
+then an eval smoke that seeds a synthetic 80-job index (the Kaggle data isn't redistributed),
+runs the search eval on 10 generated queries and the 10-case agent subset — real LLM if a key
+secret is set, mock harness otherwise — and uploads the results. Frontend: lint, `tsc`, and a
+production `next build`.
+
+## Phase 9 — Polish
+
+**Q1. What's the weakest part of this project, honestly?**
+The agent eval hasn't been run with a real model yet (no API key during the build), so I can't
+yet quote a real pass rate or grounding number. The search eval uses template queries with
+single-source relevance, which favours keyword search and under-counts other relevant jobs. The
+ranking weights are hand-set. Each has a concrete next step in the README.
+
+**Q2. What would change at 10× scale (200k jobs, many users)?**
+Embedding: batch on a GPU worker or an embeddings API. Search stays in Postgres (HNSW at 200k
+is still small), but I'd add a read replica and tune `ef_search`. Rate limiting moves to Redis,
+the API runs several instances (so migrations leave the boot command), and LLM cost becomes the
+bottleneck: cache query embeddings and search results, and route memory extraction to a
+smaller, cheaper model.
+
+**Q3. If you had one more week?**
+Run the real agent eval and fix its top failure modes. Then collect real interaction logs and
+learn the ranking weights from saves/dismissals with an offline replay eval, since today the
+weights are calibrated on only 8 scenarios.

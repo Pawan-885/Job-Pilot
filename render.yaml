@@ -1,0 +1,34 @@
+# Render Blueprint for the API (frontend goes to Vercel, DB to Neon).
+# Memory note: the API needs ~600 MB warm (torch + bge-small + MiniLM reranker, measured in the
+# container). Render's free plan has 512 MB and will OOM. Free alternative with 16 GB RAM:
+# Hugging Face Spaces (Docker) — see docs/DEPLOY.md. On Render, use the smallest paid plan, or
+# set RERANKER_ENABLED=false to save ~90 MB (still tight).
+services:
+  - type: web
+    name: jobpilot-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL          # Neon: postgresql+asyncpg://USER:PASS@HOST/DB?sslmode=require
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL          # e.g. https://jobpilot.vercel.app
+        sync: false
+      - key: CORS_ORIGINS          # JSON list, e.g. ["https://jobpilot.vercel.app"]
+        sync: false
+      - key: AUTH_DEV_MODE         # true = sign-in link shown on screen (no email provider)
+        value: "true"
+      - key: DB_POOL_SIZE
+        value: "3"
