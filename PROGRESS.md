@@ -6,9 +6,9 @@ first phase that is not marked ✅.
 | Phase | Status |
 |---|---|
 | 0 — Plan | ✅ done |
-| 1 — Foundation | ⏳ |
-| 2 — Ingestion | ⏳ |
-| 3 — Search | ⏳ |
+| 1 — Foundation | ✅ done |
+| 2 — Ingestion | ✅ done |
+| 3 — Search | ✅ done |
 | 4 — Agent | ⏳ |
 | 5 — Memory & personalisation | ⏳ |
 | 6 — Frontend | ⏳ |
@@ -48,6 +48,28 @@ Run phases 1→9 back to back. Phases 1–3 need no API keys. Phases 4/5/7 need 
 LLM sits behind LiteLLM + an interface, with a scripted fake LLM for tests, so code and tests can
 land even without keys. Real-LLM evals are run if keys appear in `.env` before Phase 7.
 
+## Phase 1 — Foundation ✅
+- uv project (Python 3.12), docker compose (pgvector/pgvector:pg16, 1 GB mem limit, Redis opt-in
+  profile), SQLAlchemy 2 async models, Alembic (sync psycopg URL derived from settings),
+  pydantic-settings config, structlog, FastAPI `/health`, Makefile, ruff + mypy --strict + pytest.
+- Tests: 2 passed. API boots and `/health` reports DB status.
+
+## Phase 2 — Ingestion ✅
+- `ingestion/clean.py` (pure normalisers), `app/core/skills.py` (vocab + n-gram extractor),
+  `ingestion/db.py` (upsert + resumable embed), `ingestion/pipeline.py` (CLI), `ingestion/refresh.py`.
+- Counts: 123,849 raw → **117,142 clean unique** → 20,000 loaded. Clean 83 s; load 13 s; embed
+  **316 s (63 jobs/s, MPS)**; peak RSS 1.5 GB; DB **266 MB** (HNSW 39 MB, GIN 36 MB).
+- Refresh tick: 500 new + 200 changed re-embedded, **1,000 unchanged skipped**, 300 expired, 19 s.
+- Tests: 17 ingestion unit tests.
+
+## Phase 3 — Search ✅
+- `app/search/{filters,service,embeddings}.py`, `POST /search`, `evals/search_eval.py`.
+- Search eval (150 template queries — no LLM key yet), NDCG@10: bm25 0.404, vector 0.308,
+  hybrid 0.377, **hybrid+rerank 0.437** (MRR 0.425, Recall@10 0.491, p50 495 ms).
+- Eval-driven fixes: ts_rank_cd → ts_rank (+0.26 NDCG for bm25), domain stop-words, location
+  added to tsvector (migration a1c2e3f4b5d6).
+- Tests: 28 total pass (search unit + DB tests with fake embeddings).
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -70,6 +92,16 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   can never drift from the row; `auth_tokens` for magic-link login; `conversations.summary` for
   long-chat summarisation.
 
+- **D9 — Skill extraction by n-gram lookup**, not regex alternation (115 ms → 0.36 ms per row).
+- **D10 — Resumable embedding via `embedding IS NULL`** instead of checkpoint files; same path
+  handles refresh. HNSW dropped/rebuilt for bulk loads > 5k rows.
+- **D11 — `ts_rank` (not `ts_rank_cd`) with OR-semantics** for the keyword retriever, picked by
+  the search eval (see DESIGN.md §4).
+- **D12 — Template-generated search queries** while no LLM key exists. The generator switches
+  to LLM paraphrases automatically when a key is present (`--generator auto`).
+- **D13 — Shared taxonomy/skills live in `app.core`**, ingestion imports from the app (not the
+  reverse) so the deployed API doesn't need the ingestion package.
+
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with
   `GEMINI_API_KEY`, `GROQ_API_KEY`, `LANGFUSE_*`. Without it, LLM features run in tests only.
@@ -77,4 +109,6 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
 
 ## Human TODO
 - [ ] Add `.env` with keys (see above).
+- [ ] Spot-check the 30 search-eval queries flagged `"needs_human_review": true` in
+      `evals/data/search_queries.jsonl` (is the source job really a good answer?).
 - [ ] Install gh, create the GitHub repo, `git remote add origin … && git push -u origin main`.
