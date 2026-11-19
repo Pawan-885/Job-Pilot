@@ -61,7 +61,7 @@ src = ["backend", "ingestion", "evals"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
-ignore = ["RUF001", "RUF002", "RUF003", "B008"]
+ignore = ["RUF001", "RUF002", "RUF003", "B008", "SIM905"]
 
 [tool.ruff.lint.isort]
 known-third-party = ["alembic"]
@@ -79,6 +79,11 @@ plugins = ["pydantic.mypy"]
 mypy_path = "backend"
 explicit_package_bases = true
 exclude = ["frontend/", "data/"]
+
+[[tool.mypy.overrides]]
+# litellm's public names are re-exported dynamically; treat it as untyped.
+module = ["litellm", "litellm.*", "langfuse", "langfuse.*"]
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

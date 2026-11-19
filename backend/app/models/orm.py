@@ -26,11 +26,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 EMBEDDING_DIM = 384
 
-# Weighted full-text document: title matters most, then company, then skills+description.
+# Weighted full-text document: title (A) > company, location, skills (B) > description (C).
 # A STORED generated column can never drift from the row (no trigger to forget).
 SEARCH_TSV_EXPR = (
     "setweight(to_tsvector('english', coalesce(title, '')), 'A') || "
     "setweight(to_tsvector('english', coalesce(company, '')), 'B') || "
+    "setweight(to_tsvector('english', coalesce(location_raw, '')), 'B') || "
     "setweight(to_tsvector('english', coalesce(jp_array_to_text(skills), '')), 'B') || "
     "setweight(to_tsvector('english', coalesce(left(description, 20000), '')), 'C')"
 )
@@ -74,9 +75,11 @@ class UserProfile(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
-    target_roles: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
-    skills: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
-    locations: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    target_roles: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}"
+    )
+    skills: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    locations: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
     remote_pref: Mapped[str | None] = mapped_column(String(16))  # remote|hybrid|onsite|any
     experience_years: Mapped[float | None] = mapped_column(Float)
     salary_min: Mapped[int | None] = mapped_column(Integer)
@@ -135,9 +138,11 @@ class Job(Base):
     salary_min: Mapped[int | None] = mapped_column(Integer)  # yearly, see ingestion/clean.py
     salary_max: Mapped[int | None] = mapped_column(Integer)
     salary_currency: Mapped[str | None] = mapped_column(String(8))
-    skills: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
-    skill_categories: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
-    industries: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    skills: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
+    skill_categories: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default="{}"
+    )
+    industries: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, server_default="{}")
     url: Mapped[str | None] = mapped_column(Text)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
