@@ -19,3 +19,4 @@ frontend/.env.local
 evals/results/*smoke*
 evals/results/agent_mock*
 evals/data/search_queries_smoke.jsonl
+evals/results/*_partial.jsonl

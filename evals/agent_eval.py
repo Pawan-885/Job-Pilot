@@ -448,6 +448,12 @@ async def amain(argv: list[str] | None = None) -> dict[str, Any]:
         "--pause", type=float, default=0.0, help="seconds between turns (free-tier RPM)"
     )
     ap.add_argument("--no-judge", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="skip cases saved by a previous run")
+    ap.add_argument(
+        "--retry-outages",
+        action="store_true",
+        help="with --resume: re-run saved cases whose only failure was an LLM outage",
+    )
     a = ap.parse_args(argv)
     settings = get_settings()
     if a.llm == "real" and not settings.llm_available:
@@ -465,8 +471,27 @@ async def amain(argv: list[str] | None = None) -> dict[str, Any]:
         else LiteLLMGateway(settings.llm_fallback_model, settings.llm_primary_model)
     )
     svc = ChatService(get_sessionmaker(), llm, InMemorySaver())
+    stem = "agent_mock" if a.llm == "mock" else ("agent_smoke" if a.smoke else "agent")
+    RESULTS.mkdir(exist_ok=True)
+    partial = RESULTS / f"{stem}_partial.jsonl"
+    done: dict[str, CaseResult] = {}
+    if a.resume and partial.exists():
+        for line in partial.read_text().splitlines():
+            d = json.loads(line)
+            d.pop("passed", None)
+            d["turns"] = [Turn(**t) for t in d["turns"]]
+            r = CaseResult(**d)
+            outage_only = [k for k, v in r.checks.items() if not v] == ["no_errors"]
+            if not (a.retry_outages and outage_only):
+                done[r.id] = r
+        print(f"resuming: {len(done)} cases already done")
+    elif partial.exists():
+        partial.unlink()
     results: list[CaseResult] = []
     for case in cases:
+        if case.id in done:
+            results.append(done[case.id])
+            continue
         t0 = time.perf_counter()
         uid, turns = await run_case(svc, case, a.pause)
         async with get_sessionmaker()() as s:
@@ -479,6 +504,8 @@ async def amain(argv: list[str] | None = None) -> dict[str, Any]:
         async with get_sessionmaker()() as s:
             await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
             await s.commit()
+        with partial.open("a") as fh:
+            fh.write(json.dumps(asdict(results[-1]), default=str) + "\n")
         print(
             f"{case.id:4s} {'PASS' if results[-1].passed else 'FAIL'} {time.perf_counter() - t0:5.1f}s "
             f"{[k for k, v in checks.items() if not v]}"
@@ -492,8 +519,6 @@ async def amain(argv: list[str] | None = None) -> dict[str, Any]:
         "judge": "none" if (a.no_judge or a.llm == "mock") else settings.llm_fallback_model,
         "ts": time.strftime("%Y-%m-%d %H:%M"),
     }
-    RESULTS.mkdir(exist_ok=True)
-    stem = "agent_mock" if a.llm == "mock" else ("agent_smoke" if a.smoke else "agent")
     (RESULTS / f"{stem}.md").write_text(to_markdown(summary, results, meta))
     (RESULTS / f"{stem}.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2))
     with (RESULTS / f"{stem}_transcripts.jsonl").open("w") as fh:

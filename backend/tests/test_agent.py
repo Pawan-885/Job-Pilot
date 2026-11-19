@@ -295,3 +295,25 @@ async def test_magic_link_and_sse_chat(
             await c.get(f"/conversations/{convs[0]['id']}/messages", headers=h2)
         ).status_code == 404
     set_chat_service(None)
+
+
+async def test_gateway_deadline_unsticks_a_hung_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stalled stream must not hang the turn: wall-clock deadline → fallback model."""
+    import asyncio
+
+    import litellm
+
+    calls: list[str] = []
+
+    async def fake(**kw: Any) -> Any:
+        calls.append(kw["model"])
+        if kw["model"] == "gemini/a":
+            await asyncio.sleep(3600)  # simulates a stream that never finishes
+        return _resp("from fallback")
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    gw = LiteLLMGateway("gemini/a", "groq/b", sleep=_no_sleep)
+    gw._keys = {"gemini": "k", "groq": "k"}
+    gw.timeout, gw.max_retries = 0.05, 0
+    out = await gw.complete([{"role": "user", "content": "hi"}])
+    assert out.content == "from fallback" and calls == ["gemini/a", "groq/b"]

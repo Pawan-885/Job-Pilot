@@ -154,8 +154,14 @@ class LiteLLMGateway:
                         await on_token(t)
 
                 try:
-                    return await self._call(
-                        model, messages, tools, json_mode, _tok if on_token else None, name
+                    # Hard wall-clock deadline for the whole call *including* reading the
+                    # stream: LiteLLM's `timeout` bounds the request, but a stream that stalls
+                    # mid-way was observed hanging for 10+ minutes (eval run, Gemini overload).
+                    return await asyncio.wait_for(
+                        self._call(
+                            model, messages, tools, json_mode, _tok if on_token else None, name
+                        ),
+                        timeout=self.timeout * 2,
                     )
                 except Exception as exc:
                     last_exc = exc
