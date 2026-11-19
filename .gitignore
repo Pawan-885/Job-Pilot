@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+data/
+!data/.gitkeep
+node_modules/
+.next/
+frontend/.env.local
+*.log
+.DS_Store
+evals/cache/
