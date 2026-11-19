@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     # --- LLM ---
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
-    llm_primary_model: str = "gemini/gemini-2.5-flash"
-    llm_fallback_model: str = "groq/llama-3.3-70b-versatile"
+    llm_primary_model: str = "gemini/gemini-3.1-flash-lite"
+    llm_fallback_model: str = "gemini/gemini-3.5-flash-lite"  # or groq/llama-3.3-70b-versatile
     # Dev-only: a rule-based stand-in LLM that calls the real tools (UI work without API quota).
     llm_mock: bool = False
     llm_timeout_s: float = 30.0

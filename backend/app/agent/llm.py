@@ -197,6 +197,9 @@ class LiteLLMGateway:
             "timeout": self.timeout,
             "api_key": self._api_key(model),
             "metadata": {"generation_name": name},
+            # Newer models reject some params (gemini-3.5-flash-lite: temperature). Dropping
+            # unsupported params per model keeps one call shape across providers.
+            "drop_params": True,
         }
         if tools:
             kwargs["tools"] = list(tools)
