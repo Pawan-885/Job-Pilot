@@ -51,7 +51,7 @@ the real LLM (otherwise it runs the mock harness check).
    | `AUTH_DEV_MODE` | `true` (sign-in link shown on screen; see note below) |
    | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | optional tracing |
 
-4. Push. The build takes ~5 min (image ≈ 2.8 GB with models baked in). Check
+4. Push. The build takes ~5 min (image ≈ 3 GB with models baked in). Check
    `https://<user>-<space>.hf.space/health` → `{"status":"ok","db":true,…}`.
 
 ### Alternative: Render

@@ -13,8 +13,8 @@ first phase that is not marked ✅.
 | 5 — Memory & personalisation | ✅ done |
 | 6 — Frontend | ✅ done |
 | 7 — Agent evals + hardening | ✅ done (real agent-eval run pending keys) |
-| 8 — Deploy | ⏳ |
-| 9 — Polish | ⏳ |
+| 8 — Deploy | ✅ prepared (manual deploy — no tokens) |
+| 9 — Polish | ✅ done |
 
 ---
 
@@ -129,6 +129,26 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
   CI needs no dataset). Smoke verified against an empty DB.
 - Tests: 59 pass. `docs/EVALS.md` written.
 
+## Phase 8 — Deploy ✅ prepared (not deployed: no Neon/Vercel/Render tokens, no gh CLI)
+- `Dockerfile` (CPU torch from the PyTorch index via uv.lock, models baked in, non-root user,
+  migrations at boot, `$PORT` aware), `.dockerignore`, `render.yaml`, `frontend/vercel.json`,
+  `deploy/hf-space/README.md`, `scripts/seed_prod.sh` (copies rows + embeddings, refuses to
+  overwrite a non-empty prod index), `.github/workflows/ci.yml` (lint, mypy, pytest with a
+  pgvector service, eval smoke, frontend lint/tsc/build), `docs/DEPLOY.md`.
+- **Verified locally:** image builds (≈5 min); container boots, runs migrations, `/health` OK,
+  filtered search OK against the dev DB; **~600 MB RAM warm** → Render free (512 MB) would
+  OOM, so DEPLOY.md recommends Hugging Face Spaces (free, 16 GB) and keeps render.yaml for a
+  paid plan. Image is **3.0 GB** (torch 683 MB, litellm 182 MB, models 217 MB); moving the
+  model download to the non-root user removed a `chown -R` layer but did not change the
+  reported size. Rebuilt image re-verified (boots as `app`, /health OK). Slimming = ONNX runtime
+  instead of torch (Next steps).
+- CI workflow is untested on GitHub (no remote yet).
+
+## Phase 9 — Polish ✅
+- README (pitch, live-link + demo-GIF placeholders, Mermaid architecture, eval tables, run
+  commands, design trade-offs, next steps), `docs/RESUME_BULLETS.md` (numbers from evals only),
+  interview prep for all phases.
+
 ## Decisions
 - **D1 — Project location:** `/Users/pawan/Desktop/CUS` (the folder Claude Code was opened in).
 - **D2 — Postgres on port 5433:** a Homebrew Postgres 17 is installed locally; 5433 avoids conflicts.
@@ -190,12 +210,24 @@ land even without keys. Real-LLM evals are run if keys appear in `.env` before P
 - **D25 — Judge = fallback provider** (Groq) to reduce self-preference bias.
 - **D26 — CI smoke uses synthetic fixtures**, not the Kaggle data (licence/size).
 
+- **D27 — Hugging Face Spaces as the recommended free API host** (measured 600 MB > Render
+  free 512 MB). render.yaml kept per spec.
+- **D28 — seed_prod copies the local index** (pg_dump data-only) instead of re-embedding in
+  the cloud.
+
 ## Blocked / needs human
 - **No API keys.** Create `/Users/pawan/Desktop/CUS/.env` (template: `.env.example`) with
   `GEMINI_API_KEY`, `GROQ_API_KEY`, `LANGFUSE_*`. Without it, LLM features run in tests only.
 - **gh CLI not installed** → `brew install gh && gh auth login`, then create the repo and push.
+- **No deploy tokens** → deployment is manual; follow `docs/DEPLOY.md` (~30 min).
+- **Real-LLM agent eval** not run (needs keys) — harness verified with the mock.
 
 ## Human TODO
+- [ ] Deploy: Neon → `scripts/seed_prod.sh` → HF Space (or Render paid) → Vercel
+      (`docs/DEPLOY.md`), then put the live URL in README.md.
+- [ ] Record the demo GIF (`docs/demo.gif`): login → fresher prompt → cards → save →
+      "actually remote only" → memory panel updates.
+- [ ] Update the first resume bullet with real agent-eval numbers.
 - [ ] With keys set, run the real agent eval: `uv run python -m evals.agent_eval --pause 4`,
       then the LLM memory eval `uv run python -m evals.memory_eval --extractor llm`, and
       regenerate LLM search queries `uv run python -m evals.search_eval --generate --generator llm`.
