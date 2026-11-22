@@ -49,7 +49,9 @@ class Settings(BaseSettings):
     llm_mock: bool = False
     llm_timeout_s: float = 30.0
     llm_max_retries: int = 2
-    llm_temperature: float = 0.2
+    # None = provider default. Gemini 3 models are tuned for 1.0 and warn that lower values can
+    # cause looping/slow generations, so we only send a temperature when explicitly configured.
+    llm_temperature: float | None = None
     # Max messages kept verbatim before older turns are folded into a running summary.
     max_history_messages: int = 16
 

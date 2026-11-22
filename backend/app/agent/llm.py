@@ -199,7 +199,6 @@ class LiteLLMGateway:
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": list(messages),
-            "temperature": self.temperature,
             "timeout": self.timeout,
             "api_key": self._api_key(model),
             "metadata": {"generation_name": name},
@@ -207,6 +206,8 @@ class LiteLLMGateway:
             # unsupported params per model keeps one call shape across providers.
             "drop_params": True,
         }
+        if self.temperature is not None:
+            kwargs["temperature"] = self.temperature
         if tools:
             kwargs["tools"] = list(tools)
             kwargs["tool_choice"] = "auto"
