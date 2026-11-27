@@ -20,3 +20,10 @@ evals/results/*smoke*
 evals/results/agent_mock*
 evals/data/search_queries_smoke.jsonl
 evals/results/*_partial.jsonl
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
